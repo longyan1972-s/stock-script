@@ -11,3 +11,12 @@ test('non-Doubao stock-link pages keep the stock highlighter isolated from promp
   assert.match(source, /target\.closest\('\.stock-highlight'\)/);
   assert.doesNotMatch(source, /AI_LINK_PROMPT_RELAY|pollAiLinkPromptRelay|fillDoubaoPrompt/);
 });
+
+test('highlighter starts early but waits for a document body before touching page content', async () => {
+  const source = await readFile(scriptPath, 'utf8');
+
+  assert.match(source, /@run-at\s+document-start/);
+  assert.match(source, /document\.documentElement\.dataset\.stockLinkBridge/);
+  assert.match(source, /if \(document\.body\) \{[\s\S]*startPageHighlighter\(\)/);
+  assert.match(source, /document\.addEventListener\('DOMContentLoaded', startPageHighlighter, \{ once: true \}\)/);
+});
