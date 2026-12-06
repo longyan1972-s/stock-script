@@ -4,14 +4,16 @@
 
 // @namespace    http://tampermonkey.net/
 
-// @version      8.7.167
+// @version      8.7.168
 
 // @description  高效精准地高亮显示A股股票代码和名称 ，联动通达信、同花顺、东方财富、大智慧、指南针软件，它是一款能一键打通网页与本地股票软件的超级工具。
-// @changelog    [2026-12-07] 恢复网页股票名称、代码高亮及本地软件联动
+// @changelog    [2026-12-07] 修复部分报告页未注入高亮；增加启动探针
 // @author       Bruce 微信: 370589873
 
 // @match        *://*/*
 // @match        file://*/*
+
+// @run-at       document-start
 
 // @grant        GM_xmlhttpRequest
 
@@ -30,6 +32,11 @@
 
 (function( ) {
     'use strict';
+
+    // 用于确认脚本确实进入了页面；页面加载完成后会改为 8.7.168-ready。
+    if (document.documentElement) {
+        document.documentElement.dataset.stockLinkBridge = '8.7.168-loading';
+    }
 
     // --- 1. 样式定义 ---
     GM_addStyle(`
@@ -5798,19 +5805,7 @@
         });
     }
 
-    // 点击事件委托
-    document.body.addEventListener('click', (event) => {
-        const target = event.target.closest('.stock-highlight');
-        if (target && target.dataset.stockCode) {
-            event.preventDefault();
-            event.stopPropagation();
-            sendToLocalBridge(target.dataset.stockCode);
-        }
-    }, true);
-
-    // --- 5. 动态内容处理与周期性扫描 (修复后) ---
-
-    // 防抖函数，用于防止在短时间内过于频繁地执行扫描
+    // --- 5. 动态内容处理与周期性扫描 ---
     function debounce(func, wait) {
         let timeout;
         return function(...args) {
@@ -5819,29 +5814,44 @@
         };
     }
 
-    // 统一的高亮扫描入口函数
-    const triggerHighlight = debounce(() => {
-        new ContextualWalker(document.body, window._combinedRegex, applyHighlight);
-    }, 500); // 500毫秒的防抖延迟，可以根据需要调整
+    let triggerHighlight = () => {};
 
-    // 方案A: 响应式高亮 - MutationObserver
-    // 它的任务很简单：只要DOM有任何变化，就去调用统一的入口函数
-    const observer = new MutationObserver(() => {
+    function startPageHighlighter() {
+        if (!document.body || document.body.dataset.stockLinkBridgeStarted === 'true') return;
+        document.body.dataset.stockLinkBridgeStarted = 'true';
+
+        document.body.addEventListener('click', (event) => {
+            const target = event.target.closest('.stock-highlight');
+            if (target && target.dataset.stockCode) {
+                event.preventDefault();
+                event.stopPropagation();
+                sendToLocalBridge(target.dataset.stockCode);
+            }
+        }, true);
+
+        triggerHighlight = debounce(() => {
+            new ContextualWalker(document.body, window._combinedRegex, applyHighlight);
+        }, 500);
+
+        const observer = new MutationObserver(() => triggerHighlight());
+        observer.observe(document.body, {
+            childList: true,
+            subtree: true,
+            characterData: true
+        });
+        setInterval(triggerHighlight, 2000);
         triggerHighlight();
-    });
 
-    // 配置观察器以监听最广泛的变化
-    observer.observe(document.body, {
-        childList: true,
-        subtree: true,
-        characterData: true
-    });
+        if (document.documentElement) {
+            document.documentElement.dataset.stockLinkBridge = '8.7.168-ready';
+        }
+    }
 
-    // 方案B: 周期性高亮 - setInterval
-    // 它的任务也很简单：每隔一段时间，就去调用统一的入口函数，作为保险
-    setInterval(() => {
-        triggerHighlight();
-    }, 2000); // 每2秒触发一次
+    if (document.body) {
+        startPageHighlighter();
+    } else {
+        document.addEventListener('DOMContentLoaded', startPageHighlighter, { once: true });
+    }
 
     // --- 6. 股票清单管理 ---
     let _dictDirty = false;
