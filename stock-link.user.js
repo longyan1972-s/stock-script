@@ -4,10 +4,10 @@
 
 // @namespace    http://tampermonkey.net/
 
-// @version      8.7.165
+// @version      8.7.166
 
 // @description  高效精准地高亮显示A股股票代码和名称 ，联动通达信、同花顺、东方财富、大智慧、指南针软件，它是一款能一键打通网页与本地股票软件的超级工具。
-// @changelog    [2026-12-06] 更新后共5528只股票，本次新增1只
+// @changelog    [2026-12-06] 更新后共5528只股票；支持通过本地桥接将提示词填入豆包（不自动发送）
 // @author       Bruce 微信: 370589873
 
 // @match        *://*/*
@@ -5796,6 +5796,76 @@
                 alert("联动失败：无法连接到本地服务。");
             }
         });
+    }
+
+    // AIlink 在通达信内嵌浏览器中运行、豆包在 Edge 顶层标签页中运行时，
+    // 两者不是可靠的 window.opener 关系。改由本机桥接暂存最新提示词；
+    // 本脚本只把文本写进输入框，绝不点击发送按钮或触发 Enter。
+    const AI_LINK_PROMPT_RELAY = "http://127.0.0.1:5680/api/prompt/latest";
+    const AI_LINK_PROMPT_STORAGE_KEY = "ailink-last-filled-prompt-id";
+    let lastFilledPromptId = String(GM_getValue(AI_LINK_PROMPT_STORAGE_KEY, "") || "");
+
+    function isVisible(element) {
+        if (!element) return false;
+        const style = window.getComputedStyle(element);
+        const rect = element.getBoundingClientRect();
+        return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0;
+    }
+
+    function getDoubaoPromptBox() {
+        const selectors = [
+            "[role='textbox'][contenteditable='true']",
+            "[contenteditable='true']",
+            "textarea"
+        ];
+        for (const selector of selectors) {
+            const box = Array.from(document.querySelectorAll(selector)).find(isVisible);
+            if (box) return box;
+        }
+        return null;
+    }
+
+    function fillDoubaoPrompt(text) {
+        const box = getDoubaoPromptBox();
+        if (!box) return false;
+        box.focus();
+        if (box instanceof HTMLTextAreaElement || box instanceof HTMLInputElement) {
+            const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value");
+            if (setter && setter.set) setter.set.call(box, text);
+            else box.value = text;
+        } else {
+            box.textContent = text;
+        }
+        box.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
+        box.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
+    }
+
+    function pollAiLinkPromptRelay() {
+        if (!/doubao\.com$/i.test(location.hostname)) return;
+        GM_xmlhttpRequest({
+            method: "GET",
+            url: AI_LINK_PROMPT_RELAY,
+            headers: { "Cache-Control": "no-cache" },
+            onload: (response) => {
+                if (response.status < 200 || response.status >= 300) return;
+                let payload;
+                try { payload = JSON.parse(response.responseText || "{}"); } catch (err) { return; }
+                const prompt = payload && payload.prompt;
+                if (!prompt || !prompt.id || !prompt.text || String(prompt.id) === lastFilledPromptId) return;
+                if (!fillDoubaoPrompt(String(prompt.text))) return;
+                lastFilledPromptId = String(prompt.id);
+                GM_setValue(AI_LINK_PROMPT_STORAGE_KEY, lastFilledPromptId);
+                console.log("[Stock Link Bridge] AIlink 提示词已填入豆包，等待手动发送。", lastFilledPromptId);
+            },
+            onerror: (error) => console.debug("[Stock Link Bridge] 提示词中转不可用", error)
+        });
+    }
+
+    if (/doubao\.com$/i.test(location.hostname)) {
+        console.log("[Stock Link Bridge] v8.7.166 已在豆包页面启用提示词填入（不会自动发送）。", location.href);
+        setTimeout(pollAiLinkPromptRelay, 600);
+        setInterval(pollAiLinkPromptRelay, 1000);
     }
 
     // 点击事件委托
