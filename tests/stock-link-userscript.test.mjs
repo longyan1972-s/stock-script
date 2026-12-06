@@ -11,7 +11,7 @@ test('Doubao prompt relay is isolated from the stock highlighter and never submi
   assert.match(source, /target\.closest\('\.stock-highlight'\)/);
   assert.match(source, /const AI_LINK_PROMPT_RELAY = 'http:\/\/127\.0\.0\.1:5680\/api\/prompt\/latest';/);
   assert.match(source, /const isDoubaoPage = /);
-  assert.match(source, /if \(isDoubaoPage\) \{\s*pollAiLinkPromptRelay\(\);\s*\}/);
+  assert.match(source, /if \(isDoubaoPage\) \{\s*pollAiLinkPromptRelay\(\);\s*setInterval\(pollAiLinkPromptRelay, 1000\);\s*\}/);
   assert.match(source, /function getDoubaoPromptBox\(\)/);
 
   const fillFunction = source.match(/function fillDoubaoPrompt\(text\) \{([\s\S]*?)\n    \}/)?.[1];

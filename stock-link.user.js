@@ -4,10 +4,10 @@
 
 // @namespace    http://tampermonkey.net/
 
-// @version      8.7.168
+// @version      8.7.169
 
 // @description  高效精准地高亮显示A股股票代码和名称 ，联动通达信、同花顺、东方财富、大智慧、指南针软件，它是一款能一键打通网页与本地股票软件的超级工具。
-// @changelog    [2026-12-07] 修复部分报告页未注入高亮；增加启动探针
+// @changelog    [2026-12-07] 修复部分报告页未注入高亮；豆包提示词仅自动填入、由用户手动发送
 // @author       Bruce 微信: 370589873
 
 // @match        *://*/*
@@ -33,9 +33,9 @@
 (function( ) {
     'use strict';
 
-    // 用于确认脚本确实进入了页面；页面加载完成后会改为 8.7.168-ready。
+    // 用于确认脚本确实进入了页面；页面加载完成后会改为 8.7.169-ready。
     if (document.documentElement) {
-        document.documentElement.dataset.stockLinkBridge = '8.7.168-loading';
+        document.documentElement.dataset.stockLinkBridge = '8.7.169-loading';
     }
 
     // --- 1. 样式定义 ---
@@ -5805,6 +5805,75 @@
         });
     }
 
+    // AIlink 在通达信内嵌浏览器中运行、豆包在 Edge 顶层标签页中运行时，
+    // 两者没有可靠的 window.opener 关系。因此通过本机 Bridge 暂存最新提示词。
+    // 这段功能只在 doubao.com 页面启用；它只填充输入框，绝不点击发送或模拟 Enter。
+    const AI_LINK_PROMPT_RELAY = 'http://127.0.0.1:5680/api/prompt/latest';
+    const AI_LINK_PROMPT_STORAGE_KEY = 'ailink-last-filled-prompt-id';
+    const isDoubaoPage = /(^|\.)doubao\.com$/i.test(location.hostname);
+    let lastFilledPromptId = String(GM_getValue(AI_LINK_PROMPT_STORAGE_KEY, '') || '');
+
+    function isVisible(element) {
+        if (!element) return false;
+        const style = window.getComputedStyle(element);
+        const rect = element.getBoundingClientRect();
+        return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+    }
+
+    function getDoubaoPromptBox() {
+        const selectors = [
+            "[role='textbox'][contenteditable='true']",
+            "[contenteditable='true']",
+            'textarea'
+        ];
+        for (const selector of selectors) {
+            const box = Array.from(document.querySelectorAll(selector)).find(isVisible);
+            if (box) return box;
+        }
+        return null;
+    }
+
+    function fillDoubaoPrompt(text) {
+        const box = getDoubaoPromptBox();
+        if (!box) return false;
+        box.focus();
+        if (box instanceof HTMLTextAreaElement || box instanceof HTMLInputElement) {
+            const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), 'value');
+            if (setter && setter.set) setter.set.call(box, text);
+            else box.value = text;
+        } else {
+            box.textContent = text;
+        }
+        box.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+        box.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+    }
+
+    function pollAiLinkPromptRelay() {
+        GM_xmlhttpRequest({
+            method: 'GET',
+            url: AI_LINK_PROMPT_RELAY,
+            headers: { 'Cache-Control': 'no-cache' },
+            onload: (response) => {
+                if (response.status < 200 || response.status >= 300) return;
+                let payload;
+                try { payload = JSON.parse(response.responseText || '{}'); } catch (error) { return; }
+                const prompt = payload && payload.prompt;
+                if (!prompt || !prompt.id || !prompt.text || String(prompt.id) === lastFilledPromptId) return;
+                if (!fillDoubaoPrompt(String(prompt.text))) return;
+                lastFilledPromptId = String(prompt.id);
+                GM_setValue(AI_LINK_PROMPT_STORAGE_KEY, lastFilledPromptId);
+                console.log('[Stock Link Bridge] AIlink 提示词已填入豆包，等待用户手动发送。', lastFilledPromptId);
+            },
+            onerror: (error) => console.debug('[Stock Link Bridge] 提示词中转不可用', error)
+        });
+    }
+
+    if (isDoubaoPage) {
+        pollAiLinkPromptRelay();
+        setInterval(pollAiLinkPromptRelay, 1000);
+    }
+
     // --- 5. 动态内容处理与周期性扫描 ---
     function debounce(func, wait) {
         let timeout;
@@ -5843,7 +5912,7 @@
         triggerHighlight();
 
         if (document.documentElement) {
-            document.documentElement.dataset.stockLinkBridge = '8.7.168-ready';
+            document.documentElement.dataset.stockLinkBridge = '8.7.169-ready';
         }
     }
 
