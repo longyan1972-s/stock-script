@@ -4,7 +4,7 @@
 
 // @namespace    http://tampermonkey.net/
 
-// @version      8.7.182
+// @version      8.7.183
 
 // @description  高效精准地高亮显示A股股票代码和名称 ，联动通达信、同花顺、东方财富、大智慧、指南针软件，它是一款能一键打通网页与本地股票软件的超级工具。
 // @changelog    [2026-12-25] 更新后共5531只股票，本次新增0只
@@ -5883,19 +5883,27 @@
 
     // --- 5. 动态内容处理与周期性扫描 (修复后) ---
 
-    // 防抖函数，用于防止在短时间内过于频繁地执行扫描
-    function debounce(func, wait) {
-        let timeout;
-        return function(...args) {
-            clearTimeout(timeout);
-            timeout = setTimeout(() => func.apply(this, args), wait);
-        };
+    // 统一的高亮扫描入口函数。
+    // 不能使用“等待页面彻底静止”的普通防抖：资讯/行情页面持续更新 DOM 时，
+    // 计时器会无限重置，结果一次扫描也不会执行。这里将短时间内的变化合并为一次，
+    // 但首个变化一定会在很短时间后扫描。
+    function runHighlight() {
+        try {
+            new ContextualWalker(document.body, window._combinedRegex, applyHighlight);
+        } catch (error) {
+            console.error('[Stock Link Bridge] 股票高亮扫描失败', error);
+        }
     }
 
-    // 统一的高亮扫描入口函数
-    const triggerHighlight = debounce(() => {
-        new ContextualWalker(document.body, window._combinedRegex, applyHighlight);
-    }, 500); // 500毫秒的防抖延迟，可以根据需要调整
+    let highlightScheduled = false;
+    function triggerHighlight() {
+        if (highlightScheduled) return;
+        highlightScheduled = true;
+        setTimeout(() => {
+            highlightScheduled = false;
+            runHighlight();
+        }, 120);
+    }
 
     // 方案A: 响应式高亮 - MutationObserver
     // 它的任务很简单：只要DOM有任何变化，就去调用统一的入口函数
@@ -5909,6 +5917,9 @@
         subtree: true,
         characterData: true
     });
+
+    // 脚本在 document-idle 注入；主动安排一次首次扫描，不能只依赖 load 事件。
+    triggerHighlight();
 
     // 方案B: 周期性高亮 - setInterval
     // 它的任务也很简单：每隔一段时间，就去调用统一的入口函数，作为保险
@@ -6189,7 +6200,7 @@
     GM_registerMenuCommand('⚙ 股票清单管理', showStockManager);
     // 页面加载完成后，也调用统一的入口函数来执行首次扫描
     window.addEventListener('load', () => {
-        setTimeout(triggerHighlight, 1000);
+        runHighlight();
     });
 
 })();
